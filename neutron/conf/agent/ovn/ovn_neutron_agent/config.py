@@ -34,6 +34,17 @@ OVS_OPTS = [
 ]
 
 
+SEGMENT_BRIDGE_OPTS = [
+    cfg.ListOpt(
+        'segment_bridge_prefixes',
+        default=['br-ex-'],
+        help=_('List of segment bridge prefixes managed by the OVN agent '
+               'segment-bridge extension. For a prefix ending with "-", '
+               'the trunk bridge name is derived by removing the trailing '
+               '"-". Example: "br-ex-" -> trunk bridge "br-ex".')),
+]
+
+
 def list_ovn_neutron_agent_opts():
     return [
         ('DEFAULT', itertools.chain(meta_conf.SHARED_OPTS,
@@ -41,7 +52,7 @@ def list_ovn_neutron_agent_opts():
                                     meta_conf.METADATA_PROXY_HANDLER_OPTS
                                     )),
         ('agent', ext_manager_conf.AGENT_EXT_MANAGER_OPTS),
-        ('ovn', ovn_conf.ovn_opts),
+        ('ovn', itertools.chain(ovn_conf.ovn_opts, SEGMENT_BRIDGE_OPTS)),
         ('ovs', itertools.chain(OVS_OPTS,
                                 ovsdb_api.API_OPTS,
                                 )
@@ -54,6 +65,7 @@ def register_opts():
     cfg.CONF.register_opts(ovn_conf.ovn_opts, group='ovn')
     cfg.CONF.register_opts(OVS_OPTS, group='ovs')
     cfg.CONF.register_opts(ovsdb_api.API_OPTS, group='ovs')
+    cfg.CONF.register_opts(SEGMENT_BRIDGE_OPTS, group='ovn')
 
 
 def get_root_helper(conf):
