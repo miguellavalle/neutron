@@ -15,6 +15,7 @@
 #
 # Licensed under the Apache License, Version 2.0
 
+from dataclasses import dataclass
 import re
 
 from oslo_log import log as logging
@@ -26,13 +27,16 @@ LOG = logging.getLogger(__name__)
 EXT_NAME = 'segment_bridge'
 
 
-def parse_ovn_bridge_mappings(mappings_value):
-    """Parse ovn-bridge-mappings string into list[(physnet, bridge)].
+@dataclass(frozen=True, order=True)
+class SegmentBridge:
+    physnet: str
+    bridge: str
+    trunk_bridge: str
+    vlan: int
 
-    Example:
-      "physnet1:br-ex-100,physnet2:br-provider-200"
-      -> [("physnet1", "br-ex-100"), ("physnet2", "br-provider-200")]
-    """
+
+def parse_ovn_bridge_mappings(mappings_value):
+    """Parse ovn-bridge-mappings into list[(physnet, bridge)]."""
     if not mappings_value:
         return []
 
@@ -50,12 +54,13 @@ def parse_ovn_bridge_mappings(mappings_value):
 
 
 def ordered_prefixes(prefixes):
-    """Return prefixes sorted longest-first and without empty values."""
-    return sorted([p for p in (prefixes or []) if p], key=len, reverse=True)
+    """Return prefixes sorted longest-first, dropping empty values."""
+    return sorted([p for p in (prefixes or []) if p],
+                  key=len, reverse=True)
 
 
 def matching_prefix(bridge_name, prefixes):
-    """Return the best matching prefix for bridge_name or None."""
+    """Return best matching prefix for bridge_name, or None."""
     for prefix in ordered_prefixes(prefixes):
         if bridge_name.startswith(prefix):
             return prefix
@@ -65,7 +70,8 @@ def matching_prefix(bridge_name, prefixes):
 def trunk_bridge_from_prefix(prefix):
     """Derive trunk bridge from segment prefix.
 
-    'br-ex-' -> 'br-ex'
+    Example:
+      'br-ex-' -> 'br-ex'
     """
     if not prefix or not prefix.endswith('-'):
         return None
@@ -73,7 +79,7 @@ def trunk_bridge_from_prefix(prefix):
 
 
 def vlan_from_bridge_name(bridge_name, prefix):
-    """Extract VLAN id from '<prefix><vlan>' bridge name."""
+    """Extract VLAN ID from '<prefix><vlan>' bridge name."""
     if not bridge_name.startswith(prefix):
         return None
     suffix = bridge_name[len(prefix):]
@@ -85,30 +91,29 @@ def vlan_from_bridge_name(bridge_name, prefix):
     return vlan
 
 
-def desired_specs_from_mappings(mappings_value, prefixes):
-    """Build desired specs list from ovn-bridge-mappings and configured
-    prefixes.
-
-    Returns list[dict] with keys: physnet, bridge, trunk_bridge, vlan, prefix.
-    """
-    desired = []
+def desired_segment_bridges_from_mappings(mappings_value, prefixes):
+    """Return desired set[SegmentBridge] from ovn-bridge-mappings."""
+    desired = set()
     for physnet, bridge in parse_ovn_bridge_mappings(mappings_value):
         prefix = matching_prefix(bridge, prefixes)
         if not prefix:
             continue
+
         trunk_bridge = trunk_bridge_from_prefix(prefix)
         if not trunk_bridge:
             continue
+
         vlan = vlan_from_bridge_name(bridge, prefix)
         if vlan is None:
             continue
-        desired.append({
-            'physnet': physnet,
-            'bridge': bridge,
-            'trunk_bridge': trunk_bridge,
-            'vlan': vlan,
-            'prefix': prefix,
-        })
+
+        desired.add(SegmentBridge(
+            physnet=physnet,
+            bridge=bridge,
+            trunk_bridge=trunk_bridge,
+            vlan=vlan,
+        ))
+
     return desired
 
 

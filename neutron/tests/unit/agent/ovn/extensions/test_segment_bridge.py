@@ -15,9 +15,8 @@
 #
 # Licensed under the Apache License, Version 2.0
 
-from neutron.tests import base
-
 from neutron.agent.ovn.extensions import segment_bridge
+from neutron.tests import base
 
 
 class TestSegmentBridgeParsing(base.BaseTestCase):
@@ -25,7 +24,8 @@ class TestSegmentBridgeParsing(base.BaseTestCase):
     def test_parse_ovn_bridge_mappings(self):
         value = "physnet1:br-ex-100, physnet2:br-provider-200"
         self.assertEqual(
-            [('physnet1', 'br-ex-100'), ('physnet2', 'br-provider-200')],
+            [('physnet1', 'br-ex-100'),
+             ('physnet2', 'br-provider-200')],
             segment_bridge.parse_ovn_bridge_mappings(value))
 
     def test_parse_ovn_bridge_mappings_ignores_invalid_items(self):
@@ -42,12 +42,14 @@ class TestSegmentBridgeParsing(base.BaseTestCase):
     def test_matching_prefix_longest_wins(self):
         prefixes = ['br-', 'br-ex-']
         self.assertEqual('br-ex-',
-                         segment_bridge.matching_prefix('br-ex-100', prefixes))
+                         segment_bridge.matching_prefix('br-ex-100',
+                                                        prefixes))
 
     def test_trunk_bridge_from_prefix(self):
-        self.assertEqual('br-ex', 
+        self.assertEqual('br-ex',
                          segment_bridge.trunk_bridge_from_prefix('br-ex-'))
-        self.assertIsNone(segment_bridge.trunk_bridge_from_prefix('br-ex'))
+        self.assertIsNone(
+            segment_bridge.trunk_bridge_from_prefix('br-ex'))
 
     def test_vlan_from_bridge_name_valid(self):
         self.assertEqual(100,
@@ -55,14 +57,14 @@ class TestSegmentBridgeParsing(base.BaseTestCase):
                                                               'br-ex-'))
 
     def test_vlan_from_bridge_name_invalid(self):
-        self.assertIsNone(segment_bridge.vlan_from_bridge_name('br-ex-foo',
-                                                               'br-ex-'))
-        self.assertIsNone(segment_bridge.vlan_from_bridge_name('br-ex-0',
-                                                               'br-ex-'))
-        self.assertIsNone(segment_bridge.vlan_from_bridge_name('br-ex-4095',
-                                                               'br-ex-'))
+        self.assertIsNone(
+            segment_bridge.vlan_from_bridge_name('br-ex-foo', 'br-ex-'))
+        self.assertIsNone(
+            segment_bridge.vlan_from_bridge_name('br-ex-0', 'br-ex-'))
+        self.assertIsNone(
+            segment_bridge.vlan_from_bridge_name('br-ex-4095', 'br-ex-'))
 
-    def test_desired_specs_from_mappings(self):
+    def test_desired_segment_bridges_from_mappings(self):
         value = ",".join([
             "physnet1:br-ex-100",
             "physnet2:br-provider-200",
@@ -70,21 +72,20 @@ class TestSegmentBridgeParsing(base.BaseTestCase):
             "physnet4:br-ex-foo",
         ])
         prefixes = ['br-ex-', 'br-provider-']
-        desired = segment_bridge.desired_specs_from_mappings(value, prefixes)
 
-        self.assertEqual([
-            {
-                'physnet': 'physnet1',
-                'bridge': 'br-ex-100',
-                'trunk_bridge': 'br-ex',
-                'vlan': 100,
-                'prefix': 'br-ex-',
-            },
-            {
-                'physnet': 'physnet2',
-                'bridge': 'br-provider-200',
-                'trunk_bridge': 'br-provider',
-                'vlan': 200,
-                'prefix': 'br-provider-',
-            },
-        ], desired)
+        desired = segment_bridge.desired_segment_bridges_from_mappings(
+            value, prefixes)
+
+        expected = {
+            segment_bridge.SegmentBridge(
+                physnet='physnet1',
+                bridge='br-ex-100',
+                trunk_bridge='br-ex',
+                vlan=100),
+            segment_bridge.SegmentBridge(
+                physnet='physnet2',
+                bridge='br-provider-200',
+                trunk_bridge='br-provider',
+                vlan=200),
+        }
+        self.assertEqual(expected, desired)
