@@ -89,3 +89,29 @@ class TestSegmentBridgeParsing(base.BaseTestCase):
                 vlan=200),
         }
         self.assertEqual(expected, desired)
+
+
+class TestOvsBridgeMappingsUpdatedEvent(base.BaseTestCase):
+
+    def test_ovs_event_match_fn_true_on_change(self):
+        event = segment_bridge.OvsBridgeMappingsUpdatedEvent(
+            ovn_agent=type('A', (), {'__getitem__': lambda *_: None})())
+
+        row = type('R', (), {
+            'external_ids': {'ovn-bridge-mappings': 'p1:br-ex-100'}})()
+        old = type('R', (), {
+            'external_ids': {'ovn-bridge-mappings': 'p1:br-ex-200'}})()
+
+        self.assertTrue(event.match_fn(event.ROW_UPDATE, row, old))
+
+    def test_ovs_event_match_fn_false_when_same(self):
+        event = segment_bridge.OvsBridgeMappingsUpdatedEvent(
+            ovn_agent=type('A', (), {'__getitem__': lambda *_: None})())
+
+        row = type('R', (), {
+            'external_ids': {'ovn-bridge-mappings': 'p1:br-ex-100'}})()
+        old = type('R', (), {
+            'external_ids': {'ovn-bridge-mappings': 'p1:br-ex-100'}})()
+
+        self.assertFalse(event.match_fn(event.ROW_UPDATE, row, old))
+

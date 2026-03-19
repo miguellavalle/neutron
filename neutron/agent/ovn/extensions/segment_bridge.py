@@ -15,16 +15,19 @@
 #
 # Licensed under the Apache License, Version 2.0
 
-from dataclasses import dataclass
 import re
+import threading
+from dataclasses import dataclass
 
 from oslo_log import log as logging
+from ovsdbapp.backend.ovs_idl import event as row_event
 
 from neutron.agent.ovn.extensions import extension_manager
 
 LOG = logging.getLogger(__name__)
 
 EXT_NAME = 'segment_bridge'
+OVN_BRIDGE_MAPPINGS_KEY = 'ovn-bridge-mappings'
 
 
 @dataclass(frozen=True, order=True)
@@ -117,8 +120,43 @@ def desired_segment_bridges_from_mappings(mappings_value, prefixes):
     return desired
 
 
+class OvsBridgeMappingsUpdatedEvent(row_event.RowEvent):
+    """Trigger reconcile when ovn-bridge-mappings changes."""
+
+    def __init__(self, ovn_agent):
+        self.ovn_agent = ovn_agent
+        events = (self.ROW_CREATE, self.ROW_UPDATE)
+        super().__init__(events, 'Open_vSwitch', None)
+        self.event_name = self.__class__.__name__
+
+    @property
+    def extension(self):
+        return self.ovn_agent[EXT_NAME]
+
+    @staticmethod
+    def _mappings_value(row):
+        try:
+            return row.external_ids.get(OVN_BRIDGE_MAPPINGS_KEY, '')
+        except (AttributeError, KeyError):
+            return ''
+
+    def match_fn(self, event, row, old):
+        new_val = self._mappings_value(row)
+        old_val = self._mappings_value(old)
+        return new_val != old_val
+
+    def run(self, event, row, old):
+        LOG.info('Detected %s change; reconciling segment bridges',
+                 OVN_BRIDGE_MAPPINGS_KEY)
+        self.extension.reconcile()
+
+
 class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
     """OVN agent extension for segment bridge management."""
+
+    def __init__(self):
+        super().__init__()
+        self._lock = threading.Lock()
 
     @property
     def name(self):
@@ -129,10 +167,11 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
 
     def start(self):
         LOG.info('Starting %s extension', EXT_NAME)
+        self.reconcile()
 
     @property
     def ovs_idl_events(self):
-        return []
+        return [OvsBridgeMappingsUpdatedEvent]
 
     @property
     def nb_idl_tables(self):
@@ -149,3 +188,39 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
     @property
     def sb_idl_events(self):
         return []
+
+    def _configured_prefixes(self):
+        return self.agent_api.conf.ovn.segment_bridge_prefixes
+
+    @staticmethod
+    def _read_ovn_bridge_mappings(agent):
+        ovs_table = agent.ovs_idl.db_get('Open_vSwitch', '.',
+                                         'external_ids').execute()
+        return ovs_table.get(OVN_BRIDGE_MAPPINGS_KEY, '')
+
+    def _desired_segment_bridges(self):
+        mappings_value = self._read_ovn_bridge_mappings(self.agent_api)
+        return desired_segment_bridges_from_mappings(
+            mappings_value, self._configured_prefixes())
+
+    def _actual_segment_bridges(self):
+        # Placeholder until commit 6/7 wires OVS state inspection.
+        return set()
+
+    def reconcile(self):
+        with self._lock:
+            desired = self._desired_segment_bridges()
+            actual = self._actual_segment_bridges()
+
+            to_add = desired - actual
+            to_del = actual - desired
+
+            LOG.info('Segment bridge reconcile: desired=%d actual=%d '
+                     'to_add=%d to_del=%d',
+                     len(desired), len(actual), len(to_add), len(to_del))
+
+            for item in sorted(to_add):
+                LOG.info('Segment bridge planned add: %s', item)
+
+            for item in sorted(to_del):
+                LOG.info('Segment bridge planned del: %s', item)
