@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from oslo_log import log as logging
 from ovsdbapp.backend.ovs_idl import event as row_event
 
+from neutron.agent.common import ovs_lib
 from neutron.agent.ovn.extensions import extension_manager
 
 LOG = logging.getLogger(__name__)
@@ -207,6 +208,72 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
         # Placeholder until commit 6/7 wires OVS state inspection.
         return set()
 
+    @staticmethod
+    def _patch_port_names(item):
+        """Return unique patch names for trunk and segment bridge."""
+        trunk_side = 'patch-%s-to-%s' % (item.trunk_bridge, item.vlan)
+        seg_side = 'patch-%s-to-%s' % (item.vlan, item.trunk_bridge)
+        return trunk_side, seg_side
+
+    @staticmethod
+    def _bridge_exists(bridge_name):
+        return ovs_lib.OVSBridge(bridge_name).bridge_exists(bridge_name)
+
+    def _ensure_segment_bridge(self, item):
+        seg_br = ovs_lib.OVSBridge(item.bridge)
+        if not seg_br.bridge_exists(item.bridge):
+            LOG.info('Creating segment bridge %s', item.bridge)
+            seg_br.add_bridge(item.bridge)
+
+    def _ensure_patch_ports(self, item):
+        trunk_br = ovs_lib.OVSBridge(item.trunk_bridge)
+        seg_br = ovs_lib.OVSBridge(item.bridge)
+
+        trunk_patch, seg_patch = self._patch_port_names(item)
+
+        trunk_ports = set(trunk_br.get_port_name_list())
+        seg_ports = set(seg_br.get_port_name_list())
+
+        if trunk_patch not in trunk_ports:
+            LOG.info('Adding trunk patch port %s on %s',
+                     trunk_patch, item.trunk_bridge)
+            trunk_br.add_port(trunk_patch)
+            self.agent_api.ovs_idl.db_set(
+                'Interface', trunk_patch,
+                ('type', 'patch'),
+                ('options', {'peer': seg_patch}),
+            ).execute(check_error=True)
+
+        if seg_patch not in seg_ports:
+            LOG.info('Adding segment patch port %s on %s',
+                     seg_patch, item.bridge)
+            seg_br.add_port(seg_patch)
+            self.agent_api.ovs_idl.db_set(
+                'Interface', seg_patch,
+                ('type', 'patch'),
+                ('options', {'peer': trunk_patch}),
+            ).execute(check_error=True)
+
+    def _ensure_trunk_patch_vlan(self, item):
+        trunk_patch, _seg_patch = self._patch_port_names(item)
+        LOG.info('Setting trunk patch %s vlan access tag=%s',
+                 trunk_patch, item.vlan)
+        self.agent_api.ovs_idl.db_set(
+            'Port', trunk_patch,
+            ('vlan_mode', 'access'),
+            ('tag', item.vlan),
+        ).execute(check_error=True)
+
+    def _ensure_item(self, item):
+        if not self._bridge_exists(item.trunk_bridge):
+            LOG.warning('Trunk bridge %s does not exist; skipping %s',
+                        item.trunk_bridge, item.bridge)
+            return
+
+        self._ensure_segment_bridge(item)
+        self._ensure_patch_ports(item)
+        self._ensure_trunk_patch_vlan(item)
+
     def reconcile(self):
         with self._lock:
             desired = self._desired_segment_bridges()
@@ -220,7 +287,12 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
                      len(desired), len(actual), len(to_add), len(to_del))
 
             for item in sorted(to_add):
-                LOG.info('Segment bridge planned add: %s', item)
+                try:
+                    self._ensure_item(item)
+                except Exception:
+                    LOG.exception('Failed ensuring segment bridge %s',
+                                  item.bridge)
 
+            # Delete path intentionally deferred to next commit.
             for item in sorted(to_del):
-                LOG.info('Segment bridge planned del: %s', item)
+                LOG.info('Segment bridge planned del (deferred): %s', item)
