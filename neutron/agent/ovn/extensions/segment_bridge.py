@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass
 
 from oslo_log import log as logging
+from oslo_service import loopingcall
 from ovsdbapp.backend.ovs_idl import event as row_event
 
 from neutron.agent.common import ovs_lib
@@ -166,6 +167,7 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
     def __init__(self):
         super().__init__()
         self._lock = threading.Lock()
+        self._reconcile_loop = None
 
     @property
     def name(self):
@@ -177,6 +179,22 @@ class SegmentBridgeExtension(extension_manager.OVNAgentExtension):
     def start(self):
         LOG.info('Starting %s extension', EXT_NAME)
         self.reconcile()
+        self._start_periodic_reconcile()
+
+    def _start_periodic_reconcile(self):
+        interval = self.agent_api.conf.ovn.segment_bridge_reconcile_interval
+        if interval <= 0:
+            LOG.info('Periodic reconcile disabled for %s', EXT_NAME)
+            return
+
+        if self._reconcile_loop is not None:
+            return
+
+        self._reconcile_loop = loopingcall.FixedIntervalLoopingCall(
+            self.reconcile)
+        self._reconcile_loop.start(interval=interval, initial_delay=interval)
+        LOG.info('Started periodic reconcile for %s: interval=%s',
+                 EXT_NAME, interval)
 
     @property
     def ovs_idl_events(self):

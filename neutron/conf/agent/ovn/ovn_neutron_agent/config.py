@@ -42,6 +42,12 @@ SEGMENT_BRIDGE_OPTS = [
                'segment-bridge extension. For a prefix ending with "-", '
                'the trunk bridge name is derived by removing the trailing '
                '"-". Example: "br-ex-" -> trunk bridge "br-ex".')),
+    cfg.IntOpt(
+        'segment_bridge_reconcile_interval',
+        default=60,
+        min=0,
+        help=_('Reconcile interval in seconds for segment bridge desired '
+               'state. Set to 0 to disable periodic reconciliation.')),
 ]
 
 
